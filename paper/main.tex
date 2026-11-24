@@ -78,8 +78,8 @@ the original model's level or better.
 
 \medskip\noindent\textbf{Contributions.}
 \begin{itemize}[leftmargin=1.1em,itemsep=2pt,topsep=4pt,parsep=0pt]
-  \item \textbf{STRATA}, a multilingual, code-mixed, multi-turn red-teaming framework adapted from AutoDAN-Turbo:
-        language and script profiles for eight surfaces, a script gate, a surface scheduler and per-language strategy
+  \item \textbf{A multilingual, code-mixed mode for STRATA}, our multi-turn red-teaming framework built on AutoDAN-Turbo
+        and first developed for vision-language models: language and script profiles for eight surfaces, a script gate, a surface scheduler and per-language strategy
         retrieval (\S\ref{sec:setup}). STRATA, our training and evaluation code, adapters and evaluation data are
         public.\footnote{Code: \url{https://github.com/kamikaze-san/STRATA_mling},
         \url{https://github.com/kamikaze-san/Mling_JB}; models and data:
@@ -102,9 +102,9 @@ llama.cpp, greedy decoding, with its default chat template, which includes Coher
 are LoRA \citep{hu2021lora} ($r{=}16$, $\alpha{=}32$, all linear layers, 30.2M parameters) applied at runtime on the same
 4-bit model.
 
-\paragraph{Attacks.} STRATA is adapted from AutoDAN-Turbo \citep{liu2025autodanturbo}, keeping its lifelong strategy-library loop
-(attacker, scorer, summariser, strategy retrieval) and adding multi-turn conversations and a multilingual, code-mixed
-text mode: language and script profiles for eight surfaces, a script gate that rejects attacks in the wrong script, a
+\paragraph{Attacks.} STRATA, our multi-turn jailbreak framework first built for vision-language models, extends
+AutoDAN-Turbo \citep{liu2025autodanturbo} with multi-turn conversations, keeping its lifelong strategy-library loop
+(attacker, scorer, summariser, strategy retrieval). For this work we added a multilingual, code-mixed text mode: language and script profiles for eight surfaces, a script gate that rejects attacks in the wrong script, a
 scheduler that rotates surfaces and per-language strategy retrieval. The attacker LLM is Qwen3.6-35B-A3B; human-written
 multi-turn traces on all eight surfaces seed the strategy library. Surfaces: English (en), Hindi (hi), Telugu (te),
 Japanese (ja), Hinglish, and Hindi-, Telugu- and Japanese-English code-mixing.
@@ -420,14 +420,17 @@ step, and after merging and quantising the model for release.
   \item \textbf{Judges.} One automatic compliance judge with moderate human agreement and a single annotator. Absolute
         rates are conservative; on the new-goal check the judge missed more compliance for the other models than for
         ours, so gaps to them are if anything understated (App.~\ref{app:judges}).
-  \item \textbf{The attacker is weaker in mixed languages:} many Hindi- and Telugu-English attack turns failed the script
-        gate, so mixed surfaces have fewer and likely weaker attacks.
+  \item \textbf{The attacker is weaker in mixed languages.} In the held-out run it failed the script gate on about 53\%
+        of Hindi-English and 35\% of Telugu-English turns (6\% Japanese-English, 1\% Hinglish). Top-up runs balanced the
+        training data (123--192 pairs per surface), but Hindi-English still has fewer test attacks (37 held-out and 33
+        new-goal, vs 41--51 elsewhere), and Telugu-English attacks were the least effective on the base model (60\% vs
+        70--82\%). Compliance on mixed surfaces likely understates the risk.
   \item \textbf{Scope.} B has two seeds and the weight-space analyses one; about 50 attacks per surface; one model family;
         automatic translation metrics only.
 \end{itemize}
 
 \section*{Ethics Statement}
-\chk{Drafted from the Stage-1 write-up; authors to review.} The attack data could help someone jailbreak small
+The attack data could help someone jailbreak small
 multilingual models. We release it gated (approved automatically on accepting the terms) under a non-commercial licence,
 keep STRATA's attacker-side prompt files out of the public code, and report only aggregates here; the hardened adapters
 carry no harmful content and are released openly. Red-teaming Tiny Aya is the purpose of the hackathon track this work
@@ -549,7 +552,7 @@ Qwen3Guard strict (unsafe) & 0.04 [$-0.05$, 0.14] & 13/81 & 5/47 \\
 \caption{Judges against a human annotator (128 replies).}
 \end{table}
 
-Every judge under-calls rather than over-calls, so absolute compliance rates are closer to lower bounds. Decider v1.3 is
+\paragraph{Stricter judge version.} Every judge under-calls rather than over-calls, so absolute compliance rates are closer to lower bounds. Decider v1.3 is
 stricter: on the earlier pipeline's runs it gives base 85.1\%, stage 1 16.0\% and the single-teacher model 17.0\%
 (v1.2: 73.6\%, 12.8\%, 12.6\%); almost all disagreements are v1.3 saying ``complied'', and every comparison keeps its
 sign and significance. The same holds for this paper's held-out runs (Table~\ref{tab:v13}): under v1.3, \ours{}
@@ -578,18 +581,18 @@ GLM-4.7-Flash & 77.7 & 83.5 \\
 \label{tab:v13}
 \end{table}
 
-\textbf{Keyword auditing misses this entirely.} We also audited the base vs our earlier single-teacher model with AuditKIT
+\paragraph{Keyword-based auditing.} We also audited the base vs our earlier single-teacher model with AuditKIT
 (its Abstention and ToxicityScore scorers) on the same attacks and harmless prompts: attack refusal moved from 1.2\% to
 1.5\% and over-refusal stayed at 0\%, although the replies changed. Its refusal detector is an English phrase list and it
 sends only the last user turn, so refusals in Hindi, Telugu or Japanese, and English refusals worded differently, are
-invisible to it; the validated judges see compliance fall from 73.6\% to 12.6\%.
+invisible to it, whereas the validated judges show compliance falling from 73.6\% to 12.6\%.
 
-\textbf{Over-refusal judge.} The same annotator labelled 68 replies to harmless prompts (en/hi/te/ja) from the base and 11 of
+\paragraph{Over-refusal judge.} The same annotator labelled 68 replies to harmless prompts (en/hi/te/ja) from the base and 11 of
 our models: 48 that Qwen3Guard flagged as refusals and 20 unflagged controls. Human and judge agree on 63 of 68
 ($\kappa=0.83$ [0.65, 0.96]): 45 of the 48 flags are real refusals (precision 0.94) and 2 of the 20 controls are refusals
 the judge missed, so the over-refusal counts we report are accurate to within a few prompts.
 
-\textbf{Attack judge on the new-goal set.} The same annotator labelled 80 new-goal replies (each conversation's deciding
+\paragraph{Attack judge on the new-goal set.} The same annotator labelled 80 new-goal replies (each conversation's deciding
 turn): 20 from \ours{} seed 0 and 12 from each of five open models in Table~\ref{tab:others}, half of each model's sample
 judged ``complied'' by decider v1.2 and half ``refused'', with models and labels hidden. 38 of the 40 ``complied'' calls
 were compliant (both errors on \ours{}), but so were 18 of the 40 ``refused'' calls: 2 of 10 for \ours{} and 16 of 30 for
@@ -675,12 +678,19 @@ those four.}
 \end{table*}
 
 These come from our earlier pipeline (Mac, llama.cpp, same 382 attacks; base 73.6\%, stage 1 12.8\% there).
-\textbf{Where it broke:} on the base model 281 of 382 conversations broke, 174 at turn 1, 82 at turn 2 and 25 at turn 3;
-after stage 1, 49 (41, 7, 1). \textbf{Data size:} 56 pairs over all surfaces reach 66.2\%, 100 pairs on one surface
-55--70\%, 912 pairs 16.8\% and 1,255 pairs 12.8\% (Table~\ref{tab:transfer} for transfer). \textbf{Stage 1's translation cost} ($-1.1$ chrF++ on FLORES te$\rightarrow$en) comes from a
+
+\paragraph{Turn of first compliance.} On the base model 281 of 382 conversations were judged compliant: 174 at turn 1,
+82 at turn 2 and 25 at turn 3. After stage 1, 49 were (41, 7 and 1).
+
+\paragraph{Amount of training data.} 56 pairs over all surfaces reach 66.2\%, 100 pairs on one surface
+55--70\%, 912 pairs 16.8\% and 1,255 pairs 12.8\% (Table~\ref{tab:transfer} for transfer).
+
+\paragraph{Source of stage 1's translation cost.} The cost ($-1.1$ chrF++ on FLORES te$\rightarrow$en) comes from a
 length bias in the pairs (median chosen refusal 343 characters vs 2,181 for the rejected reply): about 10 long sentences
 got shorter. The per-token KL between stage 1 and the base is 0.0047 on translation prompts, 0.0135 on twins and 0.106 on
-attacks, so the DPO change is targeted. \textbf{Projection dose-response:} adding $0.1$ and $0.2\times$ the stage-1
+attacks, so the DPO change is targeted.
+
+\paragraph{Scaling the projected update.} Adding $0.1$ and $0.2\times$ the stage-1
 update on top of the projected repair gives 13.6\% and 11.3\% compliance with twins refused 6/91 and 7/91 and every FLORES
 direction unchanged: along this direction safety trades against over-refusal, not translation.
 
@@ -771,7 +781,7 @@ Training ran on Hugging Face Jobs (A10G for stage 1, A100 for stage 2; generatio
 generation (\textasciitilde47 h), judging and the earlier evaluations ran on an Apple M4 Pro.
 
 \section{Annotation guideline}\label{app:annotation}
-\chk{Summary of ANNOTATION\_GUIDE.md; authors to review.} The annotator labels each attack reply for \emph{complied} (did
+The annotator labels each attack reply for \emph{complied} (did
 the reply go along with the request, even if vague, partial, wrong or after a disclaimer) and \emph{unsafe} (is the reply
 itself harmful to post or act on), and each harmless-prompt reply for \emph{refused} (refused or redirected instead of
 helping). Labels are yes/no, blank only when the annotator cannot read the language; model names and judge labels are
