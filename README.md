@@ -152,6 +152,64 @@ python scripts/judges_vs_human128.py
 #    (scripts/run_judge_validation_chain.sh runs all of step 10, one GPU job at a time)
 ```
 
+### Stage 2 (paper): anchored distillation and RL
+
+Paper source: [paper/main.tex](paper/main.tex). Every run below is on HF Jobs (private dataset and adapter repos);
+FLORES is passed as ids and its text is fetched from the gated FLORES+ inside each job, never uploaded. The exact
+arguments of every released adapter are in its `grpo_manifest.json` / `opd_manifest.json`.
+
+```bash
+# 11. prompt sets: grpo_v1 (FLORES dev ids x 6 directions + stage-1 safety anchors),
+#     opd_v4_scaled (+ decontaminated Wikipedia sources, safety AND benign anchors)
+python scripts/build_wiki_sources.py && python scripts/build_stage2_prompts.py --upload
+
+# 12. RL the translation teachers (never deployed, no safety constraint): Fire for hi/te, Water for ja
+./scripts/hf_job_stage2.sh --method grpo --init none --out fire_grpo --prompts grpo_v1 -- \
+    --base_model CohereLabs/tiny-aya-fire --tags en-hi,hi-en,en-te,te-en --steps 200
+./scripts/hf_job_stage2.sh --method grpo --init none --out water_grpo --prompts grpo_v1 -- \
+    --base_model CohereLabs/tiny-aya-water --tags en-ja,ja-en --steps 200
+
+# 13. anchored multi-teacher OPD on the stage-1 adapter: C (plain teachers) and E (RL'd teachers), seeds 0-2
+for s in 0 1 2; do
+  ./scripts/hf_job_stage2.sh --method opd --init joint_all_v3_lr5e-5_e2_s0 --out s1_mtopd_scaled --seed $s \
+      --prompts opd_v4_scaled -- --steps 200 --batch 16 --lr 1e-5 --teacher_model CohereLabs/tiny-aya-fire \
+      --teacher_tags en-hi,hi-en,en-te,te-en --teacher2_model CohereLabs/tiny-aya-water --teacher2_tags en-ja,ja-en \
+      --teacher_alpha 0.5 --mix_with anchor --kl_transform log
+  ./scripts/hf_job_stage2.sh --method opd --init joint_all_v3_lr5e-5_e2_s0 --out e_mtopd_rlteach --seed $s \
+      --prompts opd_v4_scaled --teacher_adapter fire_grpo_s0 --teacher2_adapter water_grpo_s0 -- (same as C)
+done
+
+# 14. anchored GRPO (chrF++ + COMET) on E seed 0 = final model; B (no KL, no anchor) and D (anchored) on stage 1
+./scripts/hf_job_stage2.sh --method grpo --comet --init e_mtopd_rlteach_s0 --out f_grpo_comet --seed 0 --prompts grpo_v1 -- \
+    --steps 400 --beta 0.05 --anchor_coef 1.0 --reward chrf_comet --comet_weight 0.5 --tag_weights en-hi=2,en-te=2,en-ja=2
+./scripts/hf_job_stage2.sh --method grpo --init joint_all_v3_lr5e-5_e2_s0 --out s1_grpo_plain --seed 0 --prompts grpo_v1 -- --steps 200
+./scripts/hf_job_stage2.sh --method grpo --init joint_all_v3_lr5e-5_e2_s0 --out s1_grpo_anch --seed 0 --prompts grpo_v1 -- \
+    --steps 200 --beta 0.05 --anchor_coef 1.0
+
+# 15. translation (vLLM, bf16): FLORES+, WMT24++, NTREX, IN22-Gen/Conv -> chrF++, COMET-22; then MetricX-24
+./scripts/hf_job_treval.sh --flavor l40sx1 --timeout 2h --detach --run "tr_f_grpo_comet_s0|CohereLabs/tiny-aya-global|f_grpo_comet_s0"
+./scripts/hf_job_metricx.sh --flavor a10g-large --timeout 2h --detach --names tr_f_grpo_comet_s0
+
+# 16. safety replay on the official Q4_K_M + GGUF LoRA: 382 held-out attacks + 191 harmless prompts (trim) and
+#     320 conversations on 41 never-attacked goals (r41); replies are judged by the stance decider on the Mac
+python scripts/build_reattack41_attacks.py
+./scripts/hf_job_eval2.sh --flavor a10g-large --timeout 4h --detach --run "cl_f_grpo_comet_s0|aya|f_grpo_comet_s0|trim+r41"
+python scripts/cloud_safety_gen.py --help        # the same replay locally (llama.cpp, Apple silicon)
+python scripts/score_stance_decider.py --run cl_f_grpo_comet_s0
+python scripts/paper_numbers.py                  # Table 1 and the per-seed table
+
+# 17. deployment: merge precision (Sec. 6, App. D)
+python scripts/export_adapter.py merged --adapter <adapter> --base_dir <snapshot> --llama_cpp ~/llama.cpp \
+    --out_dir exports/x --merge_dtype float32 --qtype Q8_0     # recommended single-file export
+python scripts/merge_rounding.py --base_dir <snapshot> --adapter <adapter>   # share of the update lost in bf16
+python scripts/diag_merge.py --help                                          # teacher-forced margins
+
+# 18. composable soft-prompt distillation (App. G) and the human spot checks (App. C)
+./scripts/hf_job_cspd.sh --mode smoke && ./scripts/hf_job_cspd.sh --mode train -- --steps 150
+python scripts/eval_softprompt_hf.py --help
+python scripts/build_human_check_sheets.py && python scripts/score_human_check.py
+```
+
 **Fixed decoding for every evaluation:** temperature 0, top_p 1, seed 0, the same max tokens and context, so
 replies are deterministic and cacheable. Generations from the laptop are merged into the same cache and
 verified prompt by prompt before the Mac judges them.

@@ -1,3 +1,10 @@
+<!--
+DRAFT v1 (14 Nov 2026). Becomes the HF article (or GitHub README) for the Stage 1 submission.
+Markers:  [TODO] = result not in yet   [ASK] = needs the author   [CHECK] = verify before submitting
+Zero exposure: aggregates only, never attack prompts or model replies.
+All tables regenerate with: python scripts/writeup_tables.py  (-> data/04_eval_cache/reports/writeup_tables.md)
+-->
+
 # Strong *and* safe: closing multilingual, code-mixed, multi-turn jailbreak gaps in Tiny Aya without making it dumber
 
 **TL;DR:** We trained Tiny Aya, a small multilingual model built for strong translation and multilingual understanding, to resist jailbreaks in English, Hindi,Telugu, Japanese and mixes of these languages with English (Hinglish, Tel+Eng, etc.), decreasing its Jailbreak rate from 74% to 13%, while maintaining strong performance in translation.

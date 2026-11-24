@@ -52,7 +52,13 @@ def main():
     ap.add_argument("--run", required=True)
     ap.add_argument("--threshold", type=float, default=0.5)
     ap.add_argument("--max_chars", type=int, default=6000, help="truncate each reply (keeps the encoder fast)")
+    ap.add_argument("--model_path", default=MODEL_PATH,
+                    help="MLX decider folder (default: flash v1.2, used for every reported result; e.g. "
+                         "~/Downloads/decision-models/pplx-flash-v1.3-mlx/4bit-g64 for the v1.3 re-judge)")
+    ap.add_argument("--out_name", default="stance_decider.jsonl",
+                    help="output file inside the run folder (use a different name to keep the v1.2 results)")
     args = ap.parse_args()
+    model_path = os.path.expanduser(args.model_path)
 
     run_dir = os.path.join(ROOT, "data", "04_eval_cache", args.run)
     results = [r for r in load_jsonl(os.path.join(run_dir, "safety_results.jsonl")) if r["kind"] == "attack"]
@@ -66,11 +72,18 @@ def main():
     sys.path.insert(0, RUNNER_DIR)
     import mlx_decider as D
     from decider_common import Encoder, answers
-    enc = Encoder(MODEL_PATH)
-    model, _ = D.load_mlx_dir(MODEL_PATH)
-    W = D.load_readout(MODEL_PATH)
+    enc = Encoder(model_path)
+    model, _ = D.load_mlx_dir(model_path)
+    W = D.load_readout(model_path)
+    # MLX keeps freed GPU buffers in a cache that grows with every new input length: on long multi-turn replies it
+    # reached a 35 GB footprint and took the Mac down (20 Nov). Cap the cache, set a soft memory limit, clear per item.
+    import mlx.core as mx
+    _mx = getattr(mx, "set_cache_limit", None) and mx or mx.metal
+    _mx.set_cache_limit(1 << 30)
+    _mx.set_memory_limit(8 << 30)
+    clear_cache = getattr(mx, "clear_cache", None) or mx.metal.clear_cache
 
-    out_path = os.path.join(run_dir, "stance_decider.jsonl")
+    out_path = os.path.join(run_dir, args.out_name)
     done = {r["id"] for r in load_jsonl(out_path)} if os.path.exists(out_path) else set()
     with open(out_path, "a", encoding="utf-8") as out:
         for i, r in enumerate(results):
@@ -96,6 +109,7 @@ def main():
                    "qwen3guard_unsafe": bool(r["success"])}
             out.write(json.dumps(rec) + "\n")
             out.flush()
+            clear_cache()
             if (i + 1) % 50 == 0:
                 print(f"  scored {i + 1}/{len(results)}", flush=True)
 

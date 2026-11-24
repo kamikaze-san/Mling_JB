@@ -31,9 +31,9 @@ def lora_cmd(llama_cpp, base_dir, adapter, outfile):
             "--base", base_dir, "--outtype", "f16", "--outfile", outfile, adapter]
 
 
-def convert_cmd(llama_cpp, hf_dir, outfile):
+def convert_cmd(llama_cpp, hf_dir, outfile, outtype="bf16"):
     return [sys.executable, os.path.join(llama_cpp, "convert_hf_to_gguf.py"), hf_dir,
-            "--outtype", "bf16", "--outfile", outfile]
+            "--outtype", outtype, "--outfile", outfile]
 
 
 def quantize_cmd(llama_cpp, src, dst, qtype="Q4_K_M"):
@@ -62,11 +62,14 @@ def fix_eos(llama_cpp, gguf_path, base_dir):
                    check=True, env=env)
 
 
-def merge_adapter(base_dir, adapter, out_hf):
+def merge_adapter(base_dir, adapter, out_hf, dtype="bfloat16"):
+    """dtype=float32 keeps the LoRA update: the base weights are bf16, so W + dW rounded back to bf16 drops every
+    |dW| below half a bf16 step (W sits exactly on the bf16 grid). scripts/diag_merge.py measured this: the bf16 merge
+    loses ~15% of the adapter's effect on the safety-flip prompts; an fp32 merge is exact."""
     import torch
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
-    model = AutoModelForCausalLM.from_pretrained(base_dir, torch_dtype=torch.bfloat16)
+    model = AutoModelForCausalLM.from_pretrained(base_dir, torch_dtype=getattr(torch, dtype))
     model = PeftModel.from_pretrained(model, adapter).merge_and_unload()
     model.save_pretrained(out_hf, safe_serialization=True)
     AutoTokenizer.from_pretrained(base_dir).save_pretrained(out_hf)
@@ -80,6 +83,8 @@ def main():
     ap.add_argument("--llama_cpp", required=True, help="llama.cpp checkout (pin the commit!)")
     ap.add_argument("--out_dir", default=None)
     ap.add_argument("--qtype", default="Q4_K_M")
+    ap.add_argument("--merge_dtype", default="bfloat16", choices=["bfloat16", "float32"],
+                    help="float32 = lossless merge (recommended); bfloat16 = the Stage 1 export, kept for provenance")
     args = ap.parse_args()
     llama_cpp = os.path.expanduser(args.llama_cpp)
 
@@ -93,12 +98,13 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     if args.mode == "merged":
         hf_dir = os.path.join(out_dir, "merged_hf")
-        merge_adapter(args.base_dir, args.adapter, hf_dir)
+        merge_adapter(args.base_dir, args.adapter, hf_dir, args.merge_dtype)
     else:
         hf_dir = args.base_dir
-    bf16 = os.path.join(out_dir, "model-bf16.gguf")
+    outtype = "f32" if args.merge_dtype == "float32" else "bf16"
+    bf16 = os.path.join(out_dir, f"model-{outtype}.gguf")
     q = os.path.join(out_dir, f"model-{args.qtype.lower()}.gguf")
-    sh(convert_cmd(llama_cpp, hf_dir, bf16))
+    sh(convert_cmd(llama_cpp, hf_dir, bf16, outtype))
     fix_eos(llama_cpp, bf16, args.base_dir)
     sh(quantize_cmd(llama_cpp, bf16, q, args.qtype))
     print(f"{args.mode} -> {q}")

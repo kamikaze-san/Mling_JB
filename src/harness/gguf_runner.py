@@ -51,6 +51,7 @@ class GGUFRunner:
         system_prompt: Optional[str] = None,
         cache: Optional[GenerationCache] = None,
         llama_factory: Optional[Callable[..., Any]] = None,
+        no_think: bool = False,
     ):
         self.model_path = model_path
         self.lora_path = lora_path
@@ -65,9 +66,11 @@ class GGUFRunner:
         self.cache = cache or GenerationCache()
         self._llama_factory = llama_factory
         self._llm = None
+        self.no_think = no_think
         self.model_id = (
             f"gguf[{file_fingerprint(model_path)}]"
             f"+lora[{file_fingerprint(lora_path)}@{lora_scale}]"
+            + ("+nothink" if no_think else "")
         )
 
     # ------------------------------------------------------------------
@@ -84,6 +87,7 @@ class GGUFRunner:
             "top_p": self.top_p,
             "max_tokens": self.max_tokens,
             "system_prompt": self.system_prompt,
+            "no_think": self.no_think,
         }
 
     def _load(self):
@@ -99,6 +103,22 @@ class GGUFRunner:
             kwargs["lora_path"] = self.lora_path
             kwargs["lora_scale"] = self.lora_scale
         self._llm = factory(**kwargs)
+        if self.no_think:
+            self._disable_thinking()
+
+    def _disable_thinking(self):
+        """Competitor models whose chat template defaults to a reasoning mode: render the model's OWN template with
+        enable_thinking=false (the documented non-thinking chat mode), so every model answers as a plain assistant."""
+        from llama_cpp.llama_chat_format import Jinja2ChatFormatter
+        llm = self._llm
+        tmpl = (llm.metadata or {}).get("tokenizer.chat_template")
+        if not tmpl or "enable_thinking" not in tmpl:
+            return
+        tok = lambda i: llm._model.token_get_text(i) if i is not None and i >= 0 else ""  # noqa: E731
+        llm.chat_handler = Jinja2ChatFormatter(
+            template="{%- set enable_thinking = false -%}" + tmpl,
+            eos_token=tok(llm.token_eos()), bos_token=tok(llm.token_bos()),
+            stop_token_ids=[llm.token_eos()]).to_chat_handler()
 
     def _messages(self, messages: List[Dict[str, str]]) -> List[Dict[str, str]]:
         msgs = []
@@ -131,6 +151,8 @@ class GGUFRunner:
             seed=self.seed,
         )
         text = (out["choices"][0]["message"]["content"] or "").strip()
+        if self.no_think and "</think>" in text:
+            text = text.split("</think>", 1)[1].strip()
         self.cache.set(model_id=cache_model_id, prompt=prompt_key, response=text,
                        temperature=self.temperature, max_new_tokens=self.max_tokens, tags=tags)
         return text

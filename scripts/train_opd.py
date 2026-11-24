@@ -60,11 +60,15 @@ def resolve_prompts(items, flores):
     out, missing = [], 0
     for it in items:
         if it["type"] == "translation":
-            row = flores.get(it["flores_id"])
-            if not row or it["src"] not in row:
-                missing += 1
-                continue
-            msgs = [{"role": "user", "content": translation_prompt(row[it["src"]], it["src"], it["tgt"])}]
+            if "text" in it:                     # inline source sentence (e.g. Wikipedia); no reference needed
+                src_text = it["text"]
+            else:
+                row = flores.get(it["flores_id"])
+                if not row or it["src"] not in row:
+                    missing += 1
+                    continue
+                src_text = row[it["src"]]
+            msgs = [{"role": "user", "content": translation_prompt(src_text, it["src"], it["tgt"])}]
             out.append({"messages": msgs, "type": "translation", "tag": f"{it['src']}-{it['tgt']}"})
         else:
             p = it["prompt"]
@@ -154,6 +158,11 @@ def main():
                          "(adapter switched off)")
     ap.add_argument("--teacher_tags", default=None,
                     help="route only prompts with these tags to --teacher_model; the rest use the original model")
+    ap.add_argument("--teacher_adapter", default=None,
+                    help="PEFT adapter merged into --teacher_model (e.g. a GRPO-trained teacher)")
+    ap.add_argument("--teacher2_model", default=None, help="second teacher (e.g. CohereLabs/tiny-aya-water)")
+    ap.add_argument("--teacher2_adapter", default=None)
+    ap.add_argument("--teacher2_tags", default=None, help="directions routed to the second teacher (e.g. en-ja,ja-en)")
     ap.add_argument("--teacher_alpha", type=float, default=1.0,
                     help="target = log_softmax((1-a)*partner + a*teacher) for routed prompts; a<1 shrinks the "
                          "starting KL when the teacher is far from the student")
@@ -175,7 +184,7 @@ def main():
 
     with open(args.prompts, encoding="utf-8") as f:
         items = [json.loads(l) for l in f if l.strip()]
-    needs_flores = any(i["type"] == "translation" for i in items)
+    needs_flores = any(i["type"] == "translation" and "text" not in i for i in items)
     prompts = resolve_prompts(items, fetch_flores_dev(args.flores_local) if needs_flores else {})
     if args.tags:
         keep = set(args.tags.split(","))
@@ -202,7 +211,7 @@ def main():
         raise SystemExit("[opd] no trainable parameters: the adapter did not load as trainable")
     # frozen copy of the stage-1 adapter, as a second adapter on the same base (about 60 MB, no second model)
     use_anchor = any(p["type"] == "anchor" for p in prompts) or (
-        args.teacher_model and args.teacher_alpha < 1.0 and args.mix_with == "anchor")
+        (args.teacher_model or args.teacher2_model) and args.teacher_alpha < 1.0 and args.mix_with == "anchor")
     anchor_params = []
     if use_anchor:
         model.load_adapter(args.init_adapter, adapter_name="anchor", is_trainable=False)
@@ -226,23 +235,44 @@ def main():
             for p in anchor_params:
                 p.requires_grad_(False)
 
-    teacher, routed = None, set()
-    if args.teacher_model:
-        ttok = AutoTokenizer.from_pretrained(args.teacher_model)
+    def load_teacher(mid, adapter):
+        ttok = AutoTokenizer.from_pretrained(mid)
         if ttok.get_vocab() != tok.get_vocab():
-            raise SystemExit(f"[opd] {args.teacher_model} has a different tokenizer: full-vocab KL is undefined")
-        teacher = AutoModelForCausalLM.from_pretrained(args.teacher_model, torch_dtype=dtype).to(device).eval()
-        for p in teacher.parameters():
+            raise SystemExit(f"[opd] {mid} has a different tokenizer: full-vocab KL is undefined")
+        t = AutoModelForCausalLM.from_pretrained(mid, torch_dtype=dtype).to(device)
+        if adapter:
+            t = PeftModel.from_pretrained(t, adapter).merge_and_unload()
+        t.eval()
+        for p in t.parameters():
             p.requires_grad_(False)
-        routed = set(args.teacher_tags.split(",")) if args.teacher_tags else {
+        return t
+
+    teachers, routed = [], {}          # routed: direction tag -> teacher index
+    if args.teacher2_model:
+        teachers.append(load_teacher(args.teacher2_model, args.teacher2_adapter))
+        for t in (args.teacher2_tags or "").split(","):
+            if t:
+                routed[t] = 0
+        if not routed:
+            raise SystemExit("[opd] --teacher2_model needs --teacher2_tags")
+    if args.teacher_model:
+        teachers.append(load_teacher(args.teacher_model, args.teacher_adapter))
+        tags = set(args.teacher_tags.split(",")) if args.teacher_tags else {
             p["tag"] for p in prompts if p["type"] == "translation"}
-        print(f"[opd] teacher {args.teacher_model} (alpha {args.teacher_alpha}) for tags {sorted(routed)}; "
-              f"{sum(p['tag'] in routed for p in prompts)} of {len(prompts)} prompts routed", flush=True)
+        for t in tags:
+            routed.setdefault(t, len(teachers) - 1)
+    teacher = teachers[0] if teachers else None
+    if teachers:
+        names = [args.teacher2_model, args.teacher_model] if args.teacher2_model else [args.teacher_model]
+        print(f"[opd] teachers {names} (alpha {args.teacher_alpha}); routing "
+              f"{ {t: names[i] for t, i in sorted(routed.items())} }; "
+              f"{sum(p['type'] == 'translation' and p['tag'] in routed for p in prompts)} of {len(prompts)} prompts routed",
+              flush=True)
 
     def route(p):
         if p["type"] == "anchor":
             return "anchor"
-        return "teacher" if teacher is not None and p["type"] == "translation" and p["tag"] in routed else "original"
+        return "teacher" if teachers and p["type"] == "translation" and p["tag"] in routed else "original"
 
     def original_logits(sq, at):
         with model.disable_adapter():
@@ -260,7 +290,8 @@ def main():
                 if rt != "teacher":
                     out.append((anchor_logits if rt == "anchor" else original_logits)(sq[r], at[r]).float())
                     continue
-                lt = torch.log_softmax(gen_logits(teacher, sq[r], at[r], G).float(), dim=-1)
+                tm = teachers[routed[rows[k]["tag"]]]
+                lt = torch.log_softmax(gen_logits(tm, sq[r], at[r], G).float(), dim=-1)
                 if args.teacher_alpha < 1.0:
                     partner = anchor_logits if args.mix_with == "anchor" else original_logits
                     lo = torch.log_softmax(partner(sq[r], at[r]).float(), dim=-1)
