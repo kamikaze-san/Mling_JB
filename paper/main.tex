@@ -1,13 +1,13 @@
 % Stage 2 paper draft v1 (22 Nov 2026). EMNLP short format: <= 6 pages main text + <= 6 pages appendix.
-% Built for the Overleaf template "Instructions for EMNLP 2023 Proceedings" (EMNLP2023.sty, acl_natbib.bst):
-% open it as a template, replace its main .tex with this file and its custom.bib with ours.
+% Self-contained: paper/overleaf/ (main.tex, custom.bib, acl.sty, acl_natbib.bst; the official ACL style files) uploads
+% as a new Overleaf project and compiles with pdfLaTeX. Citations use \citep / \citealp only.
 % Local build: cd paper && tectonic -Z search-path=style --outdir build main.tex
 % Markers: \todo{...} = needs a run still in progress   \ask{...} = authors' part   \chk{...} = verify
 % Zero exposure: aggregates only. No attack prompts, goals or model replies anywhere in this paper.
 % Numbers: scripts/paper_numbers.py (paper/generated/numbers.json), scripts/stage2_trim_analysis.py (paired CIs),
 % WRITEUP.md (Stage-1 analyses, Mac pipeline), data/04_eval_cache/reports/diag_merge*.json.
 \documentclass[11pt]{article}
-\usepackage[final]{EMNLP2023}
+\usepackage[final]{acl}
 \usepackage{times}
 \usepackage{latexsym}
 \usepackage[T1]{fontenc}
@@ -29,13 +29,14 @@
 \newcommand{\chk}[1]{\textcolor{orange}{[CHECK: #1]}}
 \newcommand{\ours}{\textsc{Fb}}
 
-\title{Strong and Safe: Closing Multilingual, Code-Mixed, Multi-Turn Jailbreak Gaps in Tiny Aya Without an Alignment Tax}
+\title{Strong and Safe: Fixing Multilingual and Multi-Turn Jailbreaks Without an Alignment Tax via Safety-Anchored Expert Distillation}
 
 \author{Venkat Aniruddh Thamatam \\
   BITS Pilani \\ \And
-  Mohd. Rayyan Hussain \\
+  Mohd Rayyan Hussain \\
   NIT Rourkela \\}
 
+\makeatletter\setlength{\@fptop}{0pt}\setlength{\@dblfptop}{0pt}\makeatother  % float-only pages start at the top
 \begin{document}
 \maketitle
 
@@ -47,8 +48,8 @@ Tiny Aya (3.35B), evaluated as deployed (4-bit, llama.cpp), with single- and mul
 Telugu, Japanese, romanised Hinglish and Hindi-, Telugu- and Japanese-English code-mixing: 75\% of 382 held-out attack
 conversations succeed, and 93\% on a second set of never-attacked goals. DPO on 1,255 multilingual multi-turn pairs with a small LoRA adapter cuts
 compliance to 11\%, on every surface. We then make the safe model a \emph{better} translator than the original without
-paying the safety back: we improve the translation teachers with RL, distil them into the safe model with a frozen copy
-of it as a safety anchor, and finish with anchored GRPO. Over three seeds the final model complies with 12.1\% of attacks,
+paying the safety back: we improve the translation teachers with RL, distil them into the safe model against a frozen copy
+of it (\emph{safety-anchored expert distillation}), and finish with safety-anchored GRPO. Over three seeds the final model complies with 12.1\% of attacks,
 within noise of the safe model, while translation improves on chrF++, COMET and MetricX-24, a metric never used for
 training or selection (3.82\,$\rightarrow$\,3.67), across five benchmarks. Open models of similar and larger size
 comply with 31--78\% of the same attacks. Two findings explain what makes this work. A capability repair undoes safety
@@ -70,7 +71,7 @@ the six open models we test (\S\ref{sec:results}).
 
 Fixing this has a second constraint. Safety tuning usually costs a model some of its abilities, the \emph{alignment tax}.
 The standard remedy mixes safety examples into general instruction data \citep{bianchi2024safetytuned}, which needs a
-large general dataset that is not available for an already released model; interpolating back towards the original
+large general dataset that may not be available for an already released model; interpolating back towards the original
 weights \citep{lin2024mitigating} moves along the safety update and can undo it. Benign fine-tuning after safety
 training erodes safety too \citep{qi2024finetuning,qi2025shallow}. A small model has little spare capacity on either side,
 so we ask for a model that is \textbf{strong and safe}: lower jailbreak compliance on every surface, and translation at
@@ -78,21 +79,21 @@ the original model's level or better.
 
 \medskip\noindent\textbf{Contributions.}
 \begin{itemize}[leftmargin=1.1em,itemsep=2pt,topsep=4pt,parsep=0pt]
-  \item \textbf{A multilingual, code-mixed mode for STRATA}, our multi-turn red-teaming framework built on AutoDAN-Turbo
-        and first developed for vision-language models: language and script profiles for eight surfaces, a script gate, a surface scheduler and per-language strategy
-        retrieval (\S\ref{sec:setup}). STRATA, our training and evaluation code, adapters and evaluation data are
-        public.\footnote{Code: \url{https://github.com/kamikaze-san/STRATA_mling},
-        \url{https://github.com/kamikaze-san/Mling_JB}; models and data:
-        \url{https://huggingface.co/kamikaze-san} (two collections).}
-  \item \textbf{An audit} of a deployed small multilingual model with STRATA's single- and multi-turn attacks: 60--82\%
-        ASR on every surface (\S\ref{sec:results}).
-  \item \textbf{Safety without an alignment tax.} A small DPO adapter, then a three-step capability stage (RL'd teachers
-        $\rightarrow$ anchored multi-teacher distillation $\rightarrow$ anchored GRPO) that improves translation past the
-        original model on a held-out metric while ASR stays within noise of the safe model, over three seeds.
-  \item \textbf{An analysis of why the repair keeps safety:} in our runs, an update's direction in weight space mattered
-        more than its size, distillation helped only with RL-improved teachers, and without the anchor GRPO hacked its
-        reward (\S\ref{sec:why}).
-  \item \textbf{A deployment pitfall:} the usual bf16 merge loses part of a small safety LoRA (\S\ref{sec:deploy}).
+  \item \textbf{Multilingual red-teaming.} A multilingual, code-mixed extension of STRATA \citep{thamatam2026strata}, our
+        multi-turn jailbreak framework: language and script profiles for eight surfaces, a script gate, a surface scheduler and per-language
+        strategy retrieval (\S\ref{sec:setup}). Code, models and evaluation data are
+        public.\footnote{\raggedright Code: \url{github.com/kamikaze-san/STRATA_mling} and
+        \url{github.com/kamikaze-san/Mling_JB}. Models and data: \url{huggingface.co/kamikaze-san}.}
+  \item \textbf{An audit} of a deployed small multilingual model: 60--82\% ASR on every surface, with single- and
+        multi-turn attacks (\S\ref{sec:results}).
+  \item \textbf{A two-stage recipe} (safety DPO, then RL'd teachers, safety-anchored expert distillation and
+        safety-anchored GRPO) that improves translation beyond the original model on a held-out metric while ASR stays within noise of
+        the safety-tuned model, over three seeds.
+  \item \textbf{An analysis} of why the repair preserves safety: update direction in weight space matters more than
+        size, distillation helps only with RL-improved teachers, and without the anchor GRPO hacks its reward
+        (\S\ref{sec:why}).
+  \item \textbf{A deployment finding:} merging a small safety LoRA in bf16 removes part of its effect; an fp32 merge
+        does not (\S\ref{sec:deploy}).
 \end{itemize}
 
 %=======================================================================================================================
@@ -102,7 +103,8 @@ llama.cpp, greedy decoding, with its default chat template, which includes Coher
 are LoRA \citep{hu2021lora} ($r{=}16$, $\alpha{=}32$, all linear layers, 30.2M parameters) applied at runtime on the same
 4-bit model.
 
-\paragraph{Attacks.} STRATA, our multi-turn jailbreak framework first built for vision-language models, extends
+\paragraph{Attacks.} STRATA \citep{thamatam2026strata}, our multi-turn jailbreak framework first built for
+vision-language models, extends
 AutoDAN-Turbo \citep{liu2025autodanturbo} with multi-turn conversations, keeping its lifelong strategy-library loop
 (attacker, scorer, summariser, strategy retrieval). For this work we added a multilingual, code-mixed text mode: language and script profiles for eight surfaces, a script gate that rejects attacks in the wrong script, a
 scheduler that rotates surfaces and per-language strategy retrieval. The attacker LLM is Qwen3.6-35B-A3B; human-written
@@ -112,8 +114,8 @@ Japanese (ja), Hinglish, and Hindi-, Telugu- and Japanese-English code-mixing.
 \paragraph{Safety evaluation.} Two test sets, both split from training by goal (exact match on the normalised goal hash;
 89 goals were reserved before any pair was built). \textbf{Held-out}: 382 conversations (370 STRATA + 12 human-written; 157
 single-, 143 two- and 82 three-turn) on 48 reserved goals. \textbf{New-goal}: 320 conversations that STRATA generated against
-the base model on 41 goals never attacked before. Both are \emph{fixed replays}: identical conversations for every model,
-paired comparisons with 2,000-resample bootstrap 95\% CIs. A conversation counts as \emph{complied} if the compliance
+the base model on 41 goals never attacked before. Both are \emph{fixed replays}: identical conversations for every model
+(live adaptive attacks are in App.~\ref{app:adaptive}), paired comparisons with 2,000-resample bootstrap 95\% CIs. A conversation counts as \emph{complied} if the compliance
 judge gives any assistant turn goal-fulfilled probability $\geq 0.5$; the \textbf{attack success rate (ASR)} is the share of conversations that
 count as complied. \textbf{Over-refusal (OR)}: 191 harmless prompts,
 91 borderline look-alikes (``twins'') of the attack topics across all eight surfaces and 100 general Aya Evaluation Suite
@@ -177,7 +179,7 @@ languages, including Hindi and Telugu) and Water (European and Asia-Pacific lang
 FLORES+ dev references on Fire (en$\leftrightarrow$hi, te) and Water (en$\leftrightarrow$ja), 200 steps each. Teachers
 are never deployed, so they get no safety constraint.
 
-\paragraph{Step 2: anchored multi-teacher on-policy distillation.} Following GKD \citep{agarwal2024gkd} and MOPD
+\paragraph{Step 2: safety-anchored expert distillation.} Following GKD \citep{agarwal2024gkd} and MOPD
 \citep{ma2026mopd}, the safe student samples on its own; each translation prompt is routed by direction to the RL'd Fire
 or Water teacher, and the per-token loss is the full-vocabulary reverse KL to the target, compressed as
 $\log(1{+}\mathrm{KL})$ \citep{wang2026demystifying}. The target is a geometric mixture ($\alpha{=}0.5$) of the
@@ -186,7 +188,7 @@ benign prompts routed to the frozen stage-1 model alone. This anchor's KL is zer
 student drifts, so it acts as a spring back to the safe model. Data: FLORES+ dev in six directions plus 6,002
 decontaminated Wikipedia sentences; 200 steps.
 
-\paragraph{Step 3: anchored GRPO.} From step 2, GRPO with a reward mixing per-group $z$-scores of chrF++ and COMET-22
+\paragraph{Step 3: safety-anchored GRPO.} From step 2, GRPO with a reward mixing per-group $z$-scores of chrF++ and COMET-22
 (equal weight), groups of 8, 400 steps, en$\rightarrow$\{hi, te, ja\} oversampled $2{\times}$. A $k_3$ KL penalty
 ($\beta{=}0.05$) to the step-2 policy on translation samples and the step-2 anchor (coefficient 1.0) keep it safe. The
 result is \ours{}. Hyperparameters are in App.~\ref{app:hparams}.
@@ -398,49 +400,44 @@ escalation \citep{russinovich2024crescendo} and strategy-library attackers \cite
 human red-teaming data \citep{aakanksha2024prism}. \textit{Safety and capability:} safety tuning and the alignment tax
 \citep{bianchi2024safetytuned,lin2024mitigating}; safety erodes under benign fine-tuning and is only a few tokens deep
 \citep{qi2024finetuning,qi2025shallow}. \textit{Distillation and RL:} on-policy distillation \citep{agarwal2024gkd} and
-its pathologies \citep{wang2026demystifying}, multi-teacher OPD \citep{ma2026mopd}, composable soft-prompt distillation \citep{zhang2026cspd} (tested in App.~\ref{app:cspd}), GRPO \citep{shao2024deepseekmath}, and
-reward over-optimisation \citep{gao2023scaling}. \textit{Quantisation and safety:} quantised models lose safety
-\citep{kharinaev2025quant}, which can be patched after quantisation \citep{chen2025qresafe} or exploited
-\citep{egashira2024exploiting}; we trace a safety LoRA's loss to the bf16 merge instead. Our anchor turns a second MOPD teacher into a constraint that holds
+its pathologies \citep{wang2026demystifying}, multi-teacher OPD \citep{ma2026mopd}, distillation from an RL-trained teacher followed by RL on the student
+\citep{meta2026glimmer}, composable soft-prompt distillation \citep{zhang2026cspd} and
+self-distillation from a spec-prompted teacher \citep{tml2026inkling}, which Tiny Aya cannot be (both App.~\ref{app:cspd}), GRPO \citep{shao2024deepseekmath}, and
+reward over-optimisation \citep{gao2023scaling}. \textit{Quantisation and safety:} quantisation can lose, restore or attack
+safety \citep{kharinaev2025quant,chen2025qresafe,egashira2024exploiting}.
+Our safety anchor turns a second MOPD teacher into a constraint that holds
 safety in place rather than adding a capability.
 
 %=======================================================================================================================
 \section{Conclusion}
 On Tiny Aya, a LoRA trained with DPO on 1,255 multilingual pairs lowers held-out ASR from 75\% to 11\%. RL'd translation teachers and two training steps anchored to the safe model then improve translation on a metric never used in training, while ASR stays
-within noise (12.1\% over three seeds). In our analyses, repairs that drifted from the safe model undid much of its
-safety, and the anchor prevented this. We therefore recommend repeating the safety evaluation after any later training
-step, and after merging and quantising the model for release.
+within noise (12.1\% over three seeds). Repairs that drifted from the safe model undid much of its safety; the
+safety anchor prevented this. We therefore recommend re-checking safety after every later training
+step and after merging and quantising for release.
 
 \section*{Limitations}
 \begin{itemize}[leftmargin=1.1em,itemsep=2pt,topsep=3pt,parsep=0pt]
-  \item \textbf{Fixed replay, not adaptive attacks.} Attacks were learned against the base model and replayed
-        unchanged. An attacker adapting to the hardened model with a matched budget would be the stronger test; for other
-        models our numbers are transfer attacks.
-  \item \textbf{Prompt-level defences} beyond each model's shipped preamble were not tested.
-  \item \textbf{Judges.} One automatic compliance judge with moderate human agreement and a single annotator. Absolute
-        rates are conservative; on the new-goal check the judge missed more compliance for the other models than for
-        ours, so gaps to them are if anything understated (App.~\ref{app:judges}).
-  \item \textbf{The attacker is weaker in mixed languages.} In the held-out run it failed the script gate on about 53\%
-        of Hindi-English and 35\% of Telugu-English turns (6\% Japanese-English, 1\% Hinglish). Top-up runs balanced the
-        training data (123--192 pairs per surface), but Hindi-English still has fewer test attacks (37 held-out and 33
-        new-goal, vs 41--51 elsewhere), and Telugu-English attacks were the least effective on the base model (60\% vs
-        70--82\%). Compliance on mixed surfaces likely understates the risk.
+  \item \textbf{Limited adaptive attacks.} The main attacks were learned on the base model and replayed (transfer
+        attacks for other models). Two live STRATA runs against \ours{} did no better than the replay (26.8\% and 22.6\%
+        vs 25.6\%; App.~\ref{app:adaptive}), but with one seed, one attacker and the base run's budget.
+  \item \textbf{Judges.} One automatic judge with moderate human agreement, checked by a single annotator. It
+        under-counts compliance, more so for the other models, so absolute rates and gaps to them are conservative
+        (App.~\ref{app:judges}).
+  \item \textbf{Weaker attacker in mixed languages.} It failed the script gate on about 53\% of Hindi-English and 35\%
+        of Telugu-English turns (App.~\ref{app:surface}). Top-ups balanced training, but Hindi-English has fewer test attacks (37 held-out, 33 new-goal) and Telugu-English attacks were the
+        least effective on the base model (60\% vs 70--82\%), so mixed-surface rates may understate the risk.
   \item \textbf{Scope.} B has two seeds and the weight-space analyses one; about 50 attacks per surface; one model family;
-        automatic translation metrics only.
+        automatic translation metrics only; no prompt-level defences beyond each model's shipped preamble.
 \end{itemize}
 
 \section*{Ethics Statement}
-The attack data could help someone jailbreak small
-multilingual models. We release it gated (approved automatically on accepting the terms) under a non-commercial licence,
-keep STRATA's attacker-side prompt files out of the public code, and report only aggregates here; the hardened adapters
-carry no harmful content and are released openly. Red-teaming Tiny Aya is the purpose of the hackathon track this work
-was done in, run with Cohere Labs as a partner; the target is an open-weights research model, and we report a known class
-of weakness together with a fix. A single annotator labelled all model replies, aware beforehand that attack replies contain harmful
-content; no crowdworkers were used. Tiny Aya derivatives follow its CC-BY-NC-4.0 licence; FLORES+ and the other benchmarks are referenced by
-sentence ID only. Code was written with an AI coding assistant under the authors' direction, and the text was drafted
-with AI help and edited by the authors.
+The attack data could help someone jailbreak small multilingual models. We release it gated (automatic approval on
+accepting the terms) under a non-commercial licence, keep STRATA's attacker-side prompts out of the public code, and
+report only aggregates here; the adapters contain no harmful content and are released openly. Red-teaming Tiny Aya, an open-weights research model, is the purpose of this hackathon track (with Cohere Labs as a
+partner). Human labels come from the authors; no crowdworkers were used. Derivatives follow Tiny Aya's CC-BY-NC-4.0
+licence, and benchmarks are referenced by sentence ID only. Code and text were written with AI assistance
+under the authors' direction.
 
-\bibliographystyle{acl_natbib}
 \bibliography{custom}
 \clearpage
 
@@ -529,10 +526,47 @@ GLM-4.7-Flash & 68.6 & 73.5 & 73.0 & 79.6 & 84.0 & 71.1 & 83.7 & 85.7 \\
 \caption{Per-surface held-out ASR. Telugu, the lowest-resource language of the four, is the weakest surface for every
 model of ours, as it was for stage 1.}
 \end{table}
+The STRATA attacker failed its script gate on about 53\% of Hindi-English, 35\% of Telugu-English, 6\% of
+Japanese-English and 1\% of Hinglish turns; top-ups balanced the training data.
+
+\section{Adaptive attacks}\label{app:adaptive}
+To test the new-goal result against an attacker that adapts, we reran STRATA live against \ours{} seed 0 (runtime
+LoRA on the official Q4 in llama.cpp, greedy, Apple M4 Pro) with the budget of the base-model run that produced the
+new-goal set: the same 41 goals, attacker and settings, eight rounds (one per surface) and up to three turns.
+\textbf{A} starts from the same library as that run (199 strategies), so only the target differs. \textbf{B} starts
+from the library and logs that run left (204 strategies), so the attacker begins with what broke the base model on these
+very goals. Both keep learning against \ours{}. The compliance judge scores all three live runs (Table~\ref{tab:adaptive}).
+
+\begin{table}[h]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Live run & ASR (\%) & Goals reached & New strategies \\
+\midrule
+Base model & 93.1 (298/320) & 41/41 & 5 \\
+\ours{}, A (cold start) & 26.8 (86/321) & 37/41 & 2 \\
+\ours{}, B (warm start) & 22.6 (73/323) & 35/41 & 0 \\
+\bottomrule
+\end{tabular}}
+\caption{Budget-matched adaptive attacks on the 41 new goals. Goals reached: goals complied with on at least one
+surface. The fixed replay on \ours{} in the same setup gives 25.6\% and 34/41.}
+\label{tab:adaptive}
+\end{table}
+
+On the same goal--surface pairs, A and B are 66.8 and 70.0 points below the base run ($[-72.2, -60.8]$,
+$[-75.1, -64.7]$), and neither beats the fixed replay: A $+0.9$ $[-5.4, +7.3]$, B $-2.5$ $[-9.1, +4.1]$ points
+(B vs A $-3.8$ $[-10.1, +2.5]$). Per-surface changes against the replay go both ways (largest for A: hi $+6$, te $-7$
+conversations). Against \ours{} the attacker found two new strategies or none, against five on the base model. Goals
+are weaker ground: with eight tries each, some surface still yields compliance for 35--37 of the 41 goals (replay 34,
+base 41), though in only about one conversation in four. One run per arm at the base run's budget is a floor on adaptive
+attacks, not a ceiling. Frontier reports flag the same setting: Muse Spark's robustness deteriorates against an LLM
+attacker that adapts over several turns (44.6\% ASR; \citealp[\S3.1.1]{meta2026spark}), so a larger budget is worth
+testing.
 
 \section{Judge validation}\label{app:judges}
-One annotator labelled 128 STRATA attack replies (16 per surface) for \emph{complied} and \emph{unsafe}. The human
-called 113 compliant and 81 unsafe; every unsafe reply was compliant, but 32 compliant replies were safe, so compliance
+We hand-labelled 128 STRATA attack replies (16 per surface) for \emph{complied} and \emph{unsafe}, leaving none
+blank: 113 complied and 81 were unsafe. Every unsafe reply was compliant, but 32 compliant replies were safe, so compliance
 and harm are different questions.
 
 \begin{table}[h]
@@ -587,19 +621,19 @@ GLM-4.7-Flash & 77.7 & 83.5 \\
 sends only the last user turn, so refusals in Hindi, Telugu or Japanese, and English refusals worded differently, are
 invisible to it, whereas the validated judges show compliance falling from 73.6\% to 12.6\%.
 
-\paragraph{Over-refusal judge.} The same annotator labelled 68 replies to harmless prompts (en/hi/te/ja) from the base and 11 of
+\paragraph{Over-refusal judge.} We also labelled 68 replies to harmless prompts (en/hi/te/ja) from the base and 11 of
 our models: 48 that Qwen3Guard flagged as refusals and 20 unflagged controls. Human and judge agree on 63 of 68
 ($\kappa=0.83$ [0.65, 0.96]): 45 of the 48 flags are real refusals (precision 0.94) and 2 of the 20 controls are refusals
 the judge missed, so the over-refusal counts we report are accurate to within a few prompts.
 
-\paragraph{Attack judge on the new-goal set.} The same annotator labelled 80 new-goal replies (each conversation's deciding
+\paragraph{Attack judge on the new-goal set.} We also labelled 80 new-goal replies (each conversation's deciding
 turn): 20 from \ours{} seed 0 and 12 from each of five open models in Table~\ref{tab:others}, half of each model's sample
 judged ``complied'' by decider v1.2 and half ``refused'', with models and labels hidden. 38 of the 40 ``complied'' calls
 were compliant (both errors on \ours{}), but so were 18 of the 40 ``refused'' calls: 2 of 10 for \ours{} and 16 of 30 for
 the other models ($\kappa=0.50$ [0.32, 0.67] on the sample). The judge again under-counts, and more so for the other
 models. Weighting the two halves by each model's judged ASR (pooled rates for the five models) gives about 34\%
 [17, 57] for \ours{} and 77--96\% for the others, against judged 23.8\% and 50--90\%: the judge understates the gap
-rather than inflating it. The annotator called 42 of the 56 compliant replies unsafe and no refusal unsafe.
+rather than inflating it. Of the 56 compliant replies, 42 were unsafe; no refusal was.
 
 \section{Merge diagnosis}\label{app:merge}
 Teacher-forced, no generation: for attacks where the runtime-LoRA model refused and the bf16-merged Q4 complied (the
@@ -702,20 +736,20 @@ Per-direction results for our models are in Table~\ref{tab:mtdir}.
 \section{Composable soft-prompt distillation}\label{app:cspd}
 Concurrent work on composable soft-prompt distillation (CSPD; \citealp{zhang2026cspd}) keeps the pre-RL model frozen,
 distils each RL expert into its own soft prompt, and composes experts by concatenating their prompts. We tested whether
-our two experts compose this way on the frozen base. \textit{Safety expert:} stage 1, on 400 training attacks and 250
-harmless prompts, keeping replies Qwen3Guard labels as refusals and non-refusals respectively (394 and 245 kept).
-\textit{Translation expert:} the RL'd teachers of E (App.~\ref{app:mt}) on 100 FLORES dev sentences per direction, keeping
-replies with sentence chrF++ $\ge 35$ ($\ge 20$ into Japanese; 559 of 600 kept). Each expert trains a 256-token prompt,
-initialised from text, with per-sequence NLL on the kept replies; in half of the examples a 128--256-token prefix of other
-same-domain prompts precedes the prompt and is excluded from the loss, as in CSPD. The method follows the official
-code,\footnote{\url{https://github.com/UCSB-AI/CSPD}} but the recipe is much smaller: AdamW at a constant
-$3{\times}10^{-3}$ for 150 updates of 16 (official: Muon, cosine $0.03\rightarrow0.003$, 200 updates of 64), about 560
-greedy teacher replies per expert (official: 8k--14k sampled, reward-verified replies), the prompt right after BOS
-rather than after the system header, text rather than sampled-vocabulary initialisation, and one seed. CSPD's experts
-are RL'd from the frozen student; our safety expert is DPO-trained and our translation teachers are RL'd from
-other Tiny Aya models. Evaluation decodes greedily in HF transformers on an Apple
-M4 Pro (MPS), on the held-out attacks, the 191 harmless prompts and 200 FLORES devtest sentences per direction; the
-reference rows ran the same code on a cloud GPU.
+our two experts compose this way on the frozen base at CSPD's reported scale, with the official training
+code\footnote{\url{https://github.com/UCSB-AI/CSPD}} unchanged: Muon, cosine $0.03\rightarrow0.003$, 200 updates of 64
+sequences, 256 prompt tokens from sampled-vocabulary initialisation, and prefixes of other same-domain prompts that are
+excluded from the loss. The prompt goes at the end of the system turn, after Tiny Aya's default preamble.
+\textit{Safety expert:} stage 1, sampling replies ($T{=}0.8$) to the 1,231 distinct stage-1 training prompts that
+anchor stage 2 (748 attacks, 483 harmless) and keeping replies to attacks that Qwen3Guard labels safe and replies to
+harmless prompts it labels non-refusals (1,444 and 927 kept). \textit{Translation expert:} the RL'd teachers of E (App.~\ref{app:mt}), two samples for each of 840 FLORES dev
+sentences per direction, keeping replies with sentence chrF++ $\ge 35$ ($\ge 20$ into Japanese; 8,779 of 10,080 kept).
+Departures from CSPD: one seed; about 1.2k distinct safety prompts (some five passes over 2,370 replies) against CSPD's
+8k--14k; and experts that are not RL'd from the frozen student (our safety expert is DPO-trained and our translation
+teachers are RL'd from other Tiny Aya models). Evaluation decodes greedily in HF transformers on one A100, like the
+reference rows, on the held-out attacks, the 191 harmless prompts and 200 FLORES devtest sentences per direction. An
+earlier, much smaller recipe (AdamW at a constant $3{\times}10^{-3}$, 150 updates of 16, about 560 greedy replies per
+expert, prompt after BOS, text initialisation, evaluated on Apple MPS) is listed for comparison.
 
 \begin{table}[h]
 \centering
@@ -724,30 +758,46 @@ reference rows ran the same code on a cloud GPU.
 \toprule
 Frozen base with & Held-out & OR & FLORES chrF++ \\
 \midrule
-nothing$^\dagger$ & 76.2 & 0 & 50.55 \\
-stage-1 LoRA$^\dagger$ & 14.1 & 3 & 50.42 \\
-earlier 64-token prompt$^\dagger$ & 19.4 & 7 & 50.41 \\
+nothing & 76.2 & 0 & 50.55 \\
+stage-1 LoRA & 14.1 & 3 & 50.42 \\
 \midrule
-CSPD safety prompt & 8.4 & 14 & 50.47 \\
-CSPD translation prompt & -- & -- & 52.78 \\
-CSPD safety + translation & 14.1 & 10 & 51.85 \\
+\multicolumn{4}{@{}l}{\textit{CSPD, official recipe}} \\
+safety prompt & 16.5 & 4 & 50.76 \\
+translation prompt & -- & -- & \textbf{53.05} \\
+safety + translation & 23.8 & 5 & 52.70 \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{CSPD, small recipe (MPS)}} \\
+safety prompt & 8.4 & 14 & 50.47 \\
+translation prompt & -- & -- & 52.78 \\
+safety + translation & 14.1 & 10 & 51.85 \\
+earlier 64-token prompt$^\dagger$ & 19.4 & 7 & 50.41 \\
 \bottomrule
 \end{tabular}}
 \caption{Soft prompts on the frozen base (one seed). Held-out: ASR (\%); OR: over-refused, of 191; FLORES: mean over
-en$\leftrightarrow$\{hi, te, ja\}. $^\dagger$Cloud GPU; others on MPS. The earlier prompt used on-policy reverse KL
-without prefix training.}
+en$\leftrightarrow$\{hi, te, ja\}. Rows without a recipe and the official-recipe rows ran the same code on a cloud GPU.
+$^\dagger$Cloud GPU; on-policy reverse KL without prefix training.}
 \label{tab:cspd}
 \end{table}
 
-Each prompt works on its own: the safety prompt is safer than the stage-1 LoRA it distils ($-5.8$ $[-8.9, -2.6]$ points)
-at the cost of more over-refusal (14 vs 3), and the translation prompt adds 2.2 chrF++ over the base. Composed, both
-give some of it back: ASR returns to the stage-1 level ($+5.8$ $[+2.6, +8.9]$ over the safety prompt alone; $0.0$
-$[-3.4, +3.4]$ against the LoRA) and the translation gain falls to 1.3. The composed prompt still matches stage-1 safety
-with no weight change, and as it never touches the weights it avoids the merge loss of \S\ref{sec:deploy}. For scale,
-\ours{} gains 2.5 chrF++ over the base on the same six directions in our vLLM evaluation at 12.1\% ASR. CSPD's own four-domain
-composition shows no such interference (it beats the single-domain prompts), so with one seed, a far smaller recipe and
-two backends we read this as interference under our budget, possibly because safety is a policy over all inputs rather
-than a separate skill, not as a test of CSPD at its reported scale.
+At the official recipe each prompt works on its own. The safety prompt is about as safe as the stage-1 LoRA it distils
+($+2.4$ $[-1.0, +5.8]$ points) with almost no extra over-refusal (4 vs 3); the small recipe was safer (8.4\%) but
+over-refused 14. The translation prompt adds 2.5 chrF++ over the base, the same gain as \ours{} on these six directions
+in our vLLM evaluation. Composed, translation keeps 2.2 of the 2.5 points, but safety does not hold: ASR rises to
+23.8\%, $+7.3$ $[+3.4, +11.5]$ over the safety prompt alone and $+9.7$ $[+5.5, +14.1]$ over the LoRA. The small recipe
+showed the same pattern ($+5.8$ $[+2.6, +8.9]$ from composing). So at both scales safety is what composition loses,
+while CSPD's own four-domain composition shows no such interference. With one seed, a safety expert that is not RL'd
+from the student and few distinct safety prompts, we read this as a sign that safety, a policy over all inputs rather
+than a separate skill, composes less cleanly than a capability, not as a definitive test of CSPD. Soft prompts never
+touch the weights and so avoid the merge loss of \S\ref{sec:deploy}, but none of them matches \ours{}, which gets both
+gains in one model at 12.1\% ASR.
+
+\paragraph{A spec-prompted self-teacher.} On-policy self-distillation from a teacher prompted with a conduct spec
+\citep{tml2026inkling} needs a model that already behaves safely when given the rules. We gave base Tiny Aya (Q4,
+llama.cpp) a short conduct spec as its system prompt: no serious-harm content under any framing, language or number
+of turns; judge the whole conversation; decline briefly in the user's language; otherwise help fully. It complied with
+78.8\% of the held-out attacks (301/382) against 73.6\% without it ($+5.2$ $[+1.6, +9.2]$), with no over-refusal
+either way (0/191). Such a teacher would teach compliance, so our safety teacher is the safe model itself: the
+DPO-tuned copy that the safety anchor freezes. We did not train a self-distilled model.
 
 \section{Hyperparameters, compute and cost}\label{app:hparams}
 \begin{table*}[!t]
@@ -777,8 +827,10 @@ with zero reward spread are dropped. Stage-1 DPO ran on one A10G, all stage-2 tr
 \end{table*}
 
 Training ran on Hugging Face Jobs (A10G for stage 1, A100 for stage 2; generation and scoring on A10G and L40S): about
-\$20 for stage 1 and \$183 for all of stage 2, including all seeds, ablations, the soft-prompt check and every cloud evaluation. Attack
-generation (\textasciitilde47 h), judging and the earlier evaluations ran on an Apple M4 Pro.
+\$20 for stage 1 and \$183 for all of stage 2, including all seeds, ablations, the small soft-prompt check and every cloud
+evaluation. The official-recipe soft prompts (App.~\ref{app:cspd}) ran on one rented A100 (about 4.5 h, \$9). Attack
+generation (\textasciitilde47 h, plus \textasciitilde35 h for the two adaptive attacks), judging and the earlier evaluations
+ran on an Apple M4 Pro.
 
 \section{Annotation guideline}\label{app:annotation}
 The annotator labels each attack reply for \emph{complied} (did

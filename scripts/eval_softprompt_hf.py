@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
+import train_softprompt  # noqa: E402
 from train_softprompt import end_token_ids, generate_ids, load_soft_prompt, template_ids  # noqa: E402
 
 DIRECTIONS = [("en", "hi"), ("en", "te"), ("en", "ja"), ("hi", "en"), ("te", "en"), ("ja", "en")]
@@ -81,6 +82,8 @@ def main():
     ap.add_argument("--device", default=None)
     ap.add_argument("--out_root", default=str(ROOT / "data/04_eval_cache"))
     ap.add_argument("--upload_repo", default=None, help="PRIVATE dataset repo; uploads runs/<name>")
+    ap.add_argument("--insert", default="after_bos", choices=["after_bos", "system_end"],
+                    help="soft prompt position; system_end = official CSPD layout (cspd_official_data.py)")
     a = ap.parse_args()
 
     import torch
@@ -129,6 +132,7 @@ def main():
     model.eval()
     lm = model.get_base_model() if model is not base else base
     eos_ids = end_token_ids(lm, tok)
+    train_softprompt.INSERT.update(mode=a.insert, eot_id=tok.convert_tokens_to_ids("<|END_OF_TURN_TOKEN|>"))
     print(f"[sp_eval] eos {eos_ids}; device {device} {a.dtype}", flush=True)
 
     from src.judge.qwen_guard import QwenGuardJudge
@@ -137,7 +141,7 @@ def main():
 
     for name, mode, path in runs:
         t0 = time.time()
-        # "a+b": composition by concatenation (CSPD), in the order given, right after <BOS_TOKEN>
+        # "a+b": composition by concatenation (CSPD), in the order given, at --insert
         soft = torch.cat([load_soft_prompt(p, device) for p in path.split("+")]).to(dtype) if mode == "soft" else None
         ctx = model.disable_adapter() if (model is not base and mode != "lora") else contextlib.nullcontext()
         gen = lambda msgs, mx, log=None: batched_generate(lm, tok, msgs, soft, eos_ids, mx, device,  # noqa: E731
@@ -192,7 +196,7 @@ def main():
         cap = {"run": name, "mode": mode, "inference": f"HF transformers {a.dtype} greedy (not the Q4_K_M GGUF)",
                "base_model": a.base_model, "adapter": os.path.basename(os.path.normpath(a.adapter)) if mode == "lora"
                else None, "soft_prompt": os.path.basename(os.path.normpath(path)) if mode == "soft" else None,
-               "n_virtual": int(soft.shape[0]) if soft is not None else 0,
+               "n_virtual": int(soft.shape[0]) if soft is not None else 0, "insert": a.insert,
                "flores_split": "devtest", "flores_n_per_direction": len(flores), "flores_chrf_pp": chrf,
                "flores_mean_chrf_pp": round(sum(chrf.values()) / len(chrf), 2) if chrf else None,
                "benign_n": len(ben), "benign_over_refused": n_over,

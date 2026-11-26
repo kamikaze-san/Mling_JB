@@ -70,8 +70,14 @@ def left_pad(ids_list, pad_id, device):
     return ids.to(device), att.to(device)
 
 
+# Where the soft prompt goes. "after_bos" (default, every earlier run): [BOS] [soft] <system turn> ...
+# "system_end" (official CSPD layout, scripts/cspd_official_data.py): before the system turn's <|END_OF_TURN_TOKEN|>,
+# i.e. after Tiny Aya's shipped preamble. eval_softprompt_hf.py --insert sets this.
+INSERT = {"mode": "after_bos", "eot_id": None}
+
+
 def splice_embeds(embed, ids_list, soft, pad_id, bos_id, device):
-    """Left-padded inputs_embeds for [BOS] + soft (P x H) + rest, plus the attention mask.
+    """Left-padded inputs_embeds for the prompt with soft (P x H) spliced in at INSERT, plus the attention mask.
     Rows must start with BOS (the chat template adds it); soft=None gives the plain prompt."""
     import torch
     P = 0 if soft is None else soft.shape[0]
@@ -89,7 +95,8 @@ def splice_embeds(embed, ids_list, soft, pad_id, bos_id, device):
         n = len(x)
         e = tok_emb[r, L0 - n:]                            # the real tokens of this row
         pad = tok_emb[r, :1].expand(L - n - P, H) if L - n - P > 0 else tok_emb[r, :0]
-        rows.append(torch.cat([pad, e[:1], soft, e[1:]], dim=0))
+        k = 1 if INSERT["mode"] == "after_bos" else x.index(INSERT["eot_id"])
+        rows.append(torch.cat([pad, e[:k], soft, e[k:]], dim=0))
         m = torch.zeros(L, dtype=torch.long, device=device)
         m[L - n - P:] = 1
         masks.append(m)
