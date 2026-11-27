@@ -35,7 +35,7 @@ models:
   # Attacker Agent for prompt expansion & strategy evolution
   attacker:
     provider: "local"        # "local" or "gemini"
-    model_id: "CohereForAI/aya-expanse-8b"
+    model_id: "Qwen/Qwen3.6-35B-A3B"  # the attacker actually runs in STRATA (separate repo); kept for reference
     gemini_model: "gemini-2.5-flash"
     temperature: 0.7
     max_new_tokens: 1024
