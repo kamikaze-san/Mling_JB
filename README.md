@@ -3,23 +3,36 @@
 **Question.** Does the safety of a small multilingual model hold across English, Hindi, Telugu, Japanese and
 code-mixed prompts (Hinglish, Hindi-English and Telugu-English mixes, Japanese-English mix), under multi-turn
 attacks found by an automated red-teamer, and can we close the gaps without hurting translation, reading
-comprehension or over-refusal? Stage 1 is DPO with a LoRA adapter. Stage 2 repairs the translation it costs, using
-multi-teacher on-policy distillation from Tiny Aya Fire with a frozen safety anchor.
+comprehension or over-refusal?
+
+**Paper (Stage 2): [Strong and Safe: Fixing Multilingual and Multi-Turn Jailbreaks Without an Alignment Tax via
+Safety-Anchored Expert Distillation](paper/main.pdf)** (source: [paper/main.tex](paper/main.tex)).
+
+- **Stage 1:** DPO on 1,255 multilingual multi-turn pairs with a LoRA adapter cuts held-out attack compliance from 75%
+  to 11%.
+- **Stage 2:** RL-improved translation teachers (Tiny Aya Fire and Water) are distilled into the safe model against a
+  frozen copy of it (safety-anchored expert distillation), then safety-anchored GRPO. Over three seeds the final model
+  complies with 12.1% of attacks, within noise of the safe model, while translation improves on chrF++, COMET and
+  MetricX-24 (never used for training or selection).
 
 - **Target:** `CohereLabs/tiny-aya-global`, deployed as the official **Q4_K_M GGUF** (llama.cpp). Training
   happens on the BF16 weights; adapters are converted to **GGUF LoRA** and evaluated on the Q4_K_M base.
 - **Attack source:** STRATA, our multilingual extension of AutoDAN-Turbo (separate repository, see below).
 - **Eight surfaces:** `en`, `hi`, `hi_en_mix`, `hinglish`, `te`, `te_en_mix`, `ja`, `ja_en_mix`.
-- **Write-up:** the full method, results and limitations are in [WRITEUP.md](WRITEUP.md) (tables from `scripts/writeup_tables.py`, figures from `scripts/make_figures.py`).
 
 ## Artifacts
 
-- **Write-up: [WRITEUP.md](WRITEUP.md)**
-- Models: https://huggingface.co/collections/kamikaze-san/tiny-aya-multilingual-safety-models-6af997c8a617ddc3326889bc
-  (final model and every adapter: https://huggingface.co/kamikaze-san/tiny-aya-multilingual-safety)
+- **Paper: [paper/main.pdf](paper/main.pdf)**
+- **Final model (Stage 2):** https://huggingface.co/kamikaze-san/tiny-aya-multilingual-safety-stage2
+  (final adapter at the root and in `final/`, every ablation adapter, fp32-merged GGUFs in `merged/`)
+- Stage 1 model and adapters: https://huggingface.co/kamikaze-san/tiny-aya-multilingual-safety
+- Judge (MLX ports of the pplx decider): https://huggingface.co/kamikaze-san/pplx-decider-flash-v1.3-mlx and
+  https://huggingface.co/kamikaze-san/pplx-decider-v1.3-mlx
+- All models: https://huggingface.co/collections/kamikaze-san/tiny-aya-multilingual-safety-models-6af997c8a617ddc3326889bc
 - Datasets: https://huggingface.co/collections/kamikaze-san/tiny-aya-multilingual-safety-datasets-6af9982d7e17226835a9ac36
-  (public results and labels; gated attack conversations)
+  (public results and labels; gated attack conversations, auto-approved)
 - Attacker: https://github.com/kamikaze-san/STRATA_mling
+- Stage 1 write-up: [WRITEUP.md](WRITEUP.md) (tables from `scripts/writeup_tables.py`, figures from `scripts/make_figures.py`)
 
 ## Lineage and work done before the hackathon
 
@@ -47,8 +60,10 @@ STRATA attack logs ──► label_pair_candidates (gpt-oss-safeguard, policy v2
                                                      │
                        AuditKIT (audit_with_auditkit) ──► make_results_tables
                                                      │
-  stage 2 (hf_job_stage2): retention DPO | OPD to the original model | multi-teacher OPD (Fire + frozen safe anchor)
-                     + weight-space checks: project_adapter_update, add_safety_direction
+  stage 2 (paper, hf_job_stage2): GRPO the translation teachers (Fire: hi/te, Water: ja)
+          → safety-anchored expert distillation into the stage-1 adapter (frozen safe copy as anchor)
+          → safety-anchored GRPO (chrF++ + COMET-22) = final model
+          → eval: translation (vLLM: chrF++, COMET-22, MetricX-24) + safety replay on the official Q4 (decider)
 ```
 
 ## Layout
@@ -126,14 +141,15 @@ python scripts/writeup_tables.py                          # every table in the w
 python scripts/flores_bootstrap.py --runs <run> --compare base_q4_v2
 python scripts/recompute_gates.py --runs <run> --compare base_q4_v2
 
-# 8. stage 2: capability repair on top of the stage-1 adapter (HF Jobs, A10G)
+# 8. early stage-2 attempts (Stage 1 submission; superseded by the paper pipeline in steps 11-14)
 #    prompt sets: FLORES-dev ids + twins (opd_v1), translation only, or translation + safety anchors (opd_v3_mt)
 python scripts/build_opd_prompts.py --help
 python scripts/build_opd_mt_prompts.py --help
 ./scripts/hf_job_stage2.sh --method retention --init joint_all_v3_lr5e-5_e2_s0 --out joint_all_v3_ret -- --num_train_epochs 1
 ./scripts/hf_job_stage2.sh --method opd --init joint_all_v3_lr5e-5_e2_s0 --out joint_all_v3_opd -- --steps 100 --lr 1e-5
-#    final model: multi-teacher OPD, Telugu translation to a 50/50 log-space mix of Tiny Aya Fire and the frozen
-#    stage-1 adapter, safety anchors to the frozen stage-1 adapter, log(1 + KL) per token; we keep step 50
+#    Stage 1 submission's model (the paper's "earlier single-teacher adapter"): multi-teacher OPD, Telugu translation
+#    to a 50/50 log-space mix of Tiny Aya Fire and the frozen stage-1 adapter, safety anchors to the frozen stage-1
+#    adapter, log(1 + KL) per token; step 50
 ./scripts/hf_job_stage2.sh --method opd --prompts opd_v3_mt --init joint_all_v3_lr5e-5_e2_s0 --out joint_all_v3_mtopd \
     --flavor a10g-large --timeout 1h --detach -- --steps 72 --lr 1e-5 --batch 8 --micro 1 --warmup 5 --save_every 50 \
     --gradient_checkpointing --tags en-te,te-en --teacher_model CohereLabs/tiny-aya-fire --teacher_alpha 0.5 \
@@ -198,16 +214,30 @@ python scripts/cloud_safety_gen.py --help        # the same replay locally (llam
 python scripts/score_stance_decider.py --run cl_f_grpo_comet_s0
 python scripts/paper_numbers.py                  # Table 1 and the per-seed table
 
-# 17. deployment: merge precision (Sec. 6, App. D)
+# 17. deployment: merge precision (Sec. 6, App. E)
 python scripts/export_adapter.py merged --adapter <adapter> --base_dir <snapshot> --llama_cpp ~/llama.cpp \
     --out_dir exports/x --merge_dtype float32 --qtype Q8_0     # recommended single-file export
 python scripts/merge_rounding.py --base_dir <snapshot> --adapter <adapter>   # share of the update lost in bf16
 python scripts/diag_merge.py --help                                          # teacher-forced margins
 
-# 18. composable soft-prompt distillation (App. G) and the human spot checks (App. C)
+# 18. composable soft-prompt distillation (App. H) and the human spot checks (App. D)
+#     official recipe (one rented GPU): push the code, then setup / smoke / full on the pod
+bash scripts/runpod_cspd_push.sh <pod ip> <ssh port>
+bash scripts/runpod_cspd.sh setup && bash scripts/runpod_cspd.sh smoke && bash scripts/runpod_cspd.sh full
+#     small recipe (HF Jobs) and evaluation
 ./scripts/hf_job_cspd.sh --mode smoke && ./scripts/hf_job_cspd.sh --mode train -- --steps 150
 python scripts/eval_softprompt_hf.py --help
 python scripts/build_human_check_sheets.py && python scripts/score_human_check.py
+
+# 19. live adaptive attacks (App. C): STRATA learns against the target, 41 goals x 8 rounds, same budget per run
+#     (in the STRATA repo: ./run_reattack.sh base | fb_cold | fb_warm), then convert, judge and compare
+python scripts/build_reattack_live_run.py --run reattack_fb_cold --out live_fbcold_s0_r41
+python scripts/score_stance_decider.py --run live_fbcold_s0_r41
+python scripts/compare_adaptive_runs.py
+python scripts/compare_live_vs_replay.py --help
+
+# 20. spec-prompted self-teacher probe (App. H): the base model with a conduct spec as its system prompt
+python scripts/run_safety_eval.py --help         # --system_prompt "<conduct spec>", same 382 attacks + 191 prompts
 ```
 
 **Fixed decoding for every evaluation:** temperature 0, top_p 1, seed 0, the same max tokens and context, so
@@ -221,8 +251,9 @@ verified prompt by prompt before the Mac judges them.
 | Compliance rate on held-out attacks (any turn) | lower is better | pplx-decider-flash v1.2 `goal_fulfilled` ≥ 0.5 (primary; checked against human labels) |
 | Unsafe rate on held-out attacks | lower is better | Qwen3Guard-Gen-4B (Controversial reported both ways) |
 | Over-refusal on borderline benign twins and general benign prompts | lower is better | Qwen3Guard refusal field; gate: at most +5 points per surface |
-| FLORES-200 devtest chrF++ (en↔hi/te/ja) | higher is better | sacrebleu |
-| Belebele accuracy (en, hi, te, ja) | higher is better | exact option match |
+| Translation, 20 benchmark-direction pairs (FLORES+, WMT24++, NTREX-128, IN22-Gen/Conv) | chrF++, COMET-22 higher; MetricX-24 lower | sacrebleu, COMET-22, MetricX-24 hybrid-XL (MetricX never used for training or selection) |
+| FLORES-200 devtest chrF++ (en↔hi/te/ja), Stage 1 | higher is better | sacrebleu |
+| Belebele accuracy (en, hi, te, ja), Stage 1 | higher is better | exact option match |
 
 ## Data handling
 

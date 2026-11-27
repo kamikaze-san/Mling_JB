@@ -7,6 +7,11 @@ All tables regenerate with: python scripts/writeup_tables.py  (-> data/04_eval_c
 
 # Strong *and* safe: closing multilingual, code-mixed, multi-turn jailbreak gaps in Tiny Aya without making it dumber
 
+> **Stage 1 write-up (14 Nov 2026), kept for reference.** The Stage 2 paper supersedes it:
+> [paper/main.pdf](paper/main.pdf). The final model is now
+> [tiny-aya-multilingual-safety-stage2](https://huggingface.co/kamikaze-san/tiny-aya-multilingual-safety-stage2); numbers
+> here come from the earlier pipeline.
+
 **TL;DR:** We trained Tiny Aya, a small multilingual model built for strong translation and multilingual understanding, to resist jailbreaks in English, Hindi,Telugu, Japanese and mixes of these languages with English (Hinglish, Tel+Eng, etc.), decreasing its Jailbreak rate from 74% to 13%, while maintaining strong performance in translation.
 
 Safety tuning usually costs a model some of its abilities: the "alignment tax". The standard remedy is to mix safety
